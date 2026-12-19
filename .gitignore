@@ -1,0 +1,10 @@
+# Build output (attach the zip to a GitHub Release instead)
+dist/
+
+# Generated while making screenshots
+store/screenshots/src/popup-demo.html
+
+# Editor and OS files
+.idea/
+.vscode/
+.DS_Store

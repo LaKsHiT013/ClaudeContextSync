@@ -1,0 +1,29 @@
+#ctxsync-banner {
+  position: fixed;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 2147483647;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: min(680px, 92vw);
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #1f1e1d;
+  color: #f5f4ef;
+  font: 13px/1.4 system-ui, -apple-system, sans-serif;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.25);
+}
+#ctxsync-banner .ctxsync-text { flex: 1; }
+#ctxsync-banner button {
+  flex: none;
+  border: 0;
+  border-radius: 6px;
+  padding: 5px 10px;
+  background: #d97757;
+  color: #fff;
+  font: inherit;
+  cursor: pointer;
+}
+#ctxsync-banner button + button { background: #3d3c3a; }

@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <style>
+    html, body { margin: 0; width: 1280px; height: 800px; overflow: hidden; }
+    body {
+      display: flex; align-items: center; gap: 72px; padding: 0 96px; box-sizing: border-box;
+      background: linear-gradient(135deg, #eef1f7 0%, #f7f5ef 100%);
+      font-family: system-ui, -apple-system, sans-serif; color: #1f1e1d;
+    }
+    .copy { flex: 1; }
+    .brand { display: flex; align-items: center; gap: 12px; font-weight: 600; font-size: 20px; color: #2f3b59; }
+    .brand img { width: 44px; height: 44px; }
+    h1 { font-size: 46px; line-height: 1.12; margin: 28px 0 20px; letter-spacing: -0.02em; }
+    p { font-size: 20px; line-height: 1.5; color: #4a4945; margin: 0 0 14px; }
+    .popup {
+      width: 384px; height: 640px; border: 0; border-radius: 14px; background: #faf9f5;
+      box-shadow: 0 24px 60px rgba(31, 30, 29, 0.18), 0 0 0 1px rgba(31, 30, 29, 0.06);
+    }
+  </style>
+</head>
+<body>
+  <div class="copy">
+    <div class="brand"><img src="../../../icons/icon-128.png" alt="" />ContextSync</div>
+    <h1 id="title"></h1>
+    <p id="line1"></p>
+    <p id="line2"></p>
+  </div>
+  <iframe class="popup" id="popup"></iframe>
+  <script>
+    const mode = new URLSearchParams(location.search).get('mode') || 'linked';
+    const text = {
+      linked: ['Every reply saved.<br />Summaries written for you.', 'Link a claude.ai chat to a project thread and ContextSync keeps it saved on your computer.', 'Every few messages it asks Claude to update a handoff summary, inside a message you were sending anyway.'],
+      new: ['Pick up where you left off, in any new chat.', 'Open a new chat, choose the thread, click “Continue thread”.', 'The summary and recent messages go into the message box for you to check and send.'],
+      catchup: ['Older chats catch up automatically.', 'Back in an earlier chat? ContextSync shows what happened in the newer one and adds it in one click.', 'Everything stays in your browser. No account, no server, no tracking.'],
+    }[mode];
+    document.getElementById('title').innerHTML = text[0];
+    document.getElementById('line1').textContent = text[1];
+    document.getElementById('line2').textContent = text[2];
+    document.getElementById('popup').src = 'popup-demo.html?mode=' + mode;
+  </script>
+</body>
+</html>

@@ -1,0 +1,58 @@
+:root {
+  --bg: #faf9f5;
+  --fg: #1f1e1d;
+  --muted: #6b6a66;
+  --line: #e5e3dc;
+  --accent: #c96442;
+  --card: #fff;
+}
+* { box-sizing: border-box; }
+body {
+  width: 360px;
+  margin: 0;
+  padding: 12px;
+  background: var(--bg);
+  color: var(--fg);
+  font: 13px/1.4 system-ui, -apple-system, sans-serif;
+}
+header { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+h1 { font-size: 15px; margin: 0; }
+h2 { font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin: 14px 0 6px; }
+.account { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; }
+input, select {
+  font: inherit;
+  padding: 5px 7px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--card);
+  color: var(--fg);
+}
+.account input { width: 110px; }
+.muted { color: var(--muted); margin: 4px 0; }
+.small { font-size: 12px; }
+.auto { display: flex; align-items: center; gap: 6px; }
+.row { display: flex; gap: 6px; margin-top: 6px; }
+.row > input, .row > select { flex: 1; min-width: 0; }
+button, .button {
+  font: inherit;
+  padding: 5px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--accent);
+  color: #fff;
+  cursor: pointer;
+  white-space: nowrap;
+}
+button:disabled { opacity: .5; cursor: default; }
+.ghost { background: transparent; color: var(--fg); border: 1px solid var(--line); }
+.stack { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+.stack button { text-align: left; }
+ul { list-style: none; padding: 0; margin: 0; }
+li { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 8px; margin-bottom: 6px; }
+li .name { font-weight: 600; }
+li .meta { color: var(--muted); font-size: 12px; }
+li .row button { padding: 3px 8px; font-size: 12px; }
+footer { display: flex; gap: 6px; margin-top: 12px; }
+#toast { position: fixed; bottom: 8px; left: 12px; right: 12px; margin: 0; padding: 8px; border-radius: 6px; background: var(--fg); color: #fff; }
+.warn { margin: 6px 0; padding: 6px 8px; border-radius: 6px; background: #fbeee6; color: #8a3b1e; font-size: 12px; }
+.disclaimer { margin-top: 10px; font-size: 11px; }

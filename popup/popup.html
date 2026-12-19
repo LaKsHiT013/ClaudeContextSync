@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>ContextSync</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <header>
+    <h1>ContextSync</h1>
+    <label class="account">
+      This account
+      <input id="account" placeholder="e.g. Personal" />
+    </label>
+  </header>
+  <p id="account-warn" class="warn" hidden>Set <b>This account</b> (top right), e.g. “Personal” or “Work”, and change it when you switch accounts. The thread name is for the project.</p>
+
+  <section id="here">
+    <h2>This tab</h2>
+    <p id="here-status" class="muted">Checking…</p>
+    <div id="here-actions"></div>
+  </section>
+
+  <section>
+    <h2>Automatic summary</h2>
+    <label class="auto">
+      Update the summary every
+      <select id="auto-every">
+        <option value="0">— off —</option>
+        <option value="2">2</option>
+        <option value="3">3</option>
+        <option value="5">5</option>
+        <option value="8">8</option>
+        <option value="12">12</option>
+      </select>
+      messages
+    </label>
+    <p class="muted small">Added to a message you're already sending, so it costs no extra message. When claude.ai warns that the limit is close, it happens on your next message regardless.</p>
+  </section>
+
+  <section>
+    <h2>Threads</h2>
+    <ul id="threads"></ul>
+    <p id="no-threads" class="muted" hidden>No threads yet. Open a claude.ai chat and start one.</p>
+  </section>
+
+  <footer>
+    <button id="backup" class="ghost">Back up (.json)</button>
+    <label class="ghost button">Restore<input id="restore" type="file" accept=".json,application/json" hidden /></label>
+  </footer>
+
+  <p class="muted small disclaimer">Independent project, not affiliated with Anthropic. Data stays in this browser.</p>
+
+  <p id="toast" role="status" hidden></p>
+
+  <script src="../src/core.js"></script>
+  <script src="../src/store.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>
