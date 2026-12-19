@@ -175,8 +175,3 @@ The listing text and privacy answers for the store are in
 - Desktop app that shares threads across browsers and profiles through a folder on
   disk (`src/core.js` has no browser dependencies, so the app can reuse it)
 - Firefox support
-
-## Contributing
-
-Issues and pull requests are welcome, especially selector fixes when claude.ai
-changes its layout. Please run the tests before sending a pull request.
