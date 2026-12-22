@@ -85,6 +85,19 @@
     return s;
   }
 
+  function sizeMeter(p) {
+    const long = p.longChat && p.chatTokens >= p.longChat;
+    const size = p.chatTokens < 1000 ? 'under 1k' : `about ${Math.round(p.chatTokens / 1000)}k`;
+    const box = el('div', { class: 'meter' + (long ? ' long' : ''), title: 'Estimated from the text of the messages. Attachments and hidden thinking are not counted.' },
+      el('div', { class: 'small' }, `Chat size: ${size} tokens${long ? '. Time to continue in a new chat.' : ''}`));
+    if (p.longChat) {
+      const fill = el('div', { class: 'fill' });
+      fill.style.width = Math.min(100, Math.round((p.chatTokens / p.longChat) * 100)) + '%';
+      box.append(el('div', { class: 'track' }, fill));
+    }
+    return box;
+  }
+
   async function renderHere(data) {
     const status = $('here-status');
     const box = $('here-actions');
@@ -130,8 +143,15 @@
       }
       if (p.saveError) box.append(el('p', { class: 'warn' }, 'This chat is not being saved. ' + p.saveError));
       const stack = el('div', { class: 'stack' },
-        el('button', { onclick: () => act({ type: 'capture' }, 'Saved.') }, 'Save now'),
         el('button', {
+          onclick: async () => {
+            const res = await act({ type: 'continueInNewChat' }, 'Opening a new chat…');
+            if (res.ok) window.close();
+          },
+        }, 'Continue in a new chat'),
+        el('button', { class: 'ghost', onclick: () => act({ type: 'capture' }, 'Saved.') }, 'Save now'),
+        el('button', {
+          class: 'ghost',
           onclick: () => act({ type: 'requestHandoff' }, 'Summary request added. Press Enter; the reply is saved automatically.'),
           title: 'Do this before you run out of messages: Claude writes a compact summary that makes the next chat cheaper.',
         }, 'Ask Claude for a handoff summary'),
@@ -143,14 +163,13 @@
       }
       stack.append(el('button', { class: 'ghost', onclick: () => act({ type: 'unlink' }, 'Unlinked.') }, 'Unlink this chat'));
       box.append(stack);
-      const every = typeof data.settings.autoEvery === 'number' ? data.settings.autoEvery : 3;
       let autoLine;
       if (p.autoArmed) autoLine = 'Your next message will also ask Claude to update the summary.';
-      else if (every) autoLine = `Next automatic summary in ${Math.max(1, every - p.sinceSummary)} message(s).`;
+      else if (p.summaryAfter) autoLine = `Next automatic summary: ${Math.min(99, Math.round((p.newTokens / p.summaryAfter) * 100))}% of the way there.`;
       else autoLine = 'Automatic summary is off.';
       if (p.nearLimit) autoLine = 'Close to the limit. ' + autoLine;
-      box.prepend(el('p', { class: 'muted small' }, (thread.summary ? `Summary updated ${ago(thread.summaryAt)}. ` : 'No summary yet. ') + autoLine));
-      if (p.limit) box.prepend(el('p', { class: 'muted' }, 'Limit reached here. Switch account, open a new chat, and use “Continue thread”.'));
+      box.prepend(sizeMeter(p), el('p', { class: 'muted small' }, (thread.summary ? `Summary updated ${ago(thread.summaryAt)}. ` : 'No summary yet. ') + autoLine));
+      if (p.limit) box.prepend(el('p', { class: 'muted' }, 'Limit reached here. When you can chat again, open a new chat and use “Continue thread”.'));
       return;
     }
 
@@ -253,9 +272,15 @@
     await render();
   }));
 
-  $('auto-every').addEventListener('change', guard(async (e) => {
-    await Store.write('setSettings', { patch: { autoEvery: Number(e.target.value) } });
-    toast(Number(e.target.value) ? `Summary will update every ${e.target.value} messages.` : 'Automatic summary off (still runs when the limit is close).');
+  $('summary-mode').addEventListener('change', guard(async (e) => {
+    await Store.write('setSettings', { patch: { autoSummary: e.target.value } });
+    toast(e.target.value === 'off' ? 'Automatic summary off (still runs when the limit is close).' : 'Saved.');
+    await render();
+  }));
+
+  $('long-chat').addEventListener('change', guard(async (e) => {
+    await Store.write('setSettings', { patch: { longChat: Number(e.target.value) } });
+    toast('Saved.');
     await render();
   }));
 
@@ -265,7 +290,9 @@
     const data = await Store.load();
     $('account').value = data.settings.account || '';
     $('account-warn').hidden = !!data.settings.account;
-    $('auto-every').value = String(typeof data.settings.autoEvery === 'number' ? data.settings.autoEvery : 3);
+    const { summaryMode, longChat } = C.resolveSettings(data.settings);
+    $('summary-mode').value = summaryMode;
+    $('long-chat').value = String(longChat);
     pageStatus = tab ? await send({ type: 'status' }) : null;
     await renderHere(data);
     renderThreads(data);

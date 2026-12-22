@@ -2,14 +2,17 @@
 <!-- Runs the real page script, worker and storage code against a fake claude.ai page and
      fake chrome.* APIs. Run with: bash tools/test_page.sh -->
 <html><head><meta charset="utf-8"><script>
-  location.hash = '#/chat/A';
+  const CONTINUING = location.search === '?continue';
+  location.hash = CONTINUING ? '#/new' : '#/chat/A';
+  if (CONTINUING) sessionStorage.setItem('ctxsync-continue', 't1');
   const clone = (x) => JSON.parse(JSON.stringify(x));
   const pause = (ms) => new Promise((r) => setTimeout(r, ms));
-  let db = {}, failWrites = null, workerListener, pageListener;
+  let db = CONTINUING ? { threads: { t1: { id: 't1', name: 'Moved', summary: 'S', summaryAt: '2026-01-01', segments: {} } } } : {}, failWrites = null, workerListener, pageListener;
   const changeListeners = [];
   window.chrome = {
     runtime: {
       id: 'test',
+      onInstalled: { addListener() {} },
       onMessage: { addListener(fn) { if (!workerListener) workerListener = fn; else pageListener = fn; } },
       sendMessage: (msg) => {
         if (!chrome.runtime.id) return Promise.reject(new Error('Extension context invalidated.'));
@@ -58,6 +61,17 @@
 <script>
 (async () => {
   const W = CtxStore.write;
+  const composer = () => document.querySelector('.ProseMirror');
+  if (CONTINUING) {
+    await settle();
+    check('new chat page fills in the context by itself', composer().innerText.startsWith('[ctxsync:context]'), composer().innerText);
+    check('and says what to do next', /press Enter/.test(banner()), banner());
+    location.hash = '#/chat/N'; show([['u', composer().innerText], ['a', 'recap']]); composer().textContent = ''; await settle();
+    check('the new chat is linked', (db.links || {}).N === 't1' && saved('t1', 'N').endsWith('recap'), JSON.stringify(db.links));
+    check('and the instruction is gone', banner() === '', banner());
+    check('it happens only once', !sessionStorage.getItem('ctxsync-continue'), 'still set');
+    return;
+  }
   const t = await W('createThread', { name: 'One' });
   const other = await W('createThread', { name: 'Two' });
 
@@ -79,11 +93,11 @@
     }),
     W('renameThread', { threadId: other.id, name: 'Renamed' }),
     W('setSettings', { patch: { account: 'Work' } }),
-    W('setSettings', { patch: { autoEvery: 5 } }),
+    W('setSettings', { patch: { autoSummary: 'often' } }),
   ]);
   check('simultaneous saves all survive',
     ids.every((id) => saved(t.id, id) === 'from ' + id && db.links[id] === t.id) && saved(t.id, 'A').endsWith('a3') &&
-    db.threads[other.id].name === 'Renamed' && db.settings.account === 'Work' && db.settings.autoEvery === 5, JSON.stringify(db.links));
+    db.threads[other.id].name === 'Renamed' && db.settings.account === 'Work' && db.settings.autoSummary === 'often', JSON.stringify(db.links));
 
   // Switching to a linked chat while the old chat is still on screen.
   await W('link', { chatId: 'B', threadId: other.id });
@@ -102,9 +116,27 @@
   location.hash = '#/chat/N'; show([['u', '[ctxsync:context] ...'], ['a', 'recap']]); await settle();
   check('new chat is linked after Continue thread', db.links.N === other.id && saved(other.id, 'N').endsWith('recap'), db.links.N);
 
+  // Long chats: suggest moving on, with a summary first if the context would not fit.
+  composer().textContent = '';
+  const START = [['u', '[ctxsync:context] ...'], ['a', 'recap']];
+  await W('setSettings', { patch: { longChat: 20000 } });
+  show(START.concat([['a', 'x '.repeat(45000)]])); await settle();
+  check('long chat asks for a summary first', /is long/.test(banner()) && /Ask for summary/.test(banner()), banner());
+  const long = START.concat([['a', 'x '.repeat(45000)], ['u', 'sum up'], ['a', CtxCore.HANDOFF_START + ' S ' + CtxCore.HANDOFF_END]]);
+  show(long); await settle();
+  check('then offers to continue in a new chat', /Continue in new chat/.test(banner()), banner());
+  composer().textContent = 'half-written'; await settle();
+  document.querySelector('#ctxsync-banner button').click(); await settle();
+  check('but not over an unsent message', /unsent message/.test(banner()) && !sessionStorage.getItem('ctxsync-continue'), banner());
+  composer().textContent = '';
+  document.querySelector('#ctxsync-banner button').click(); await pause(500);
+  [...document.querySelectorAll('#ctxsync-banner button')].find((b) => b.textContent === 'Later').click();
+  show(long.concat([['u', 'one more']])); await settle();
+  check('Later keeps it quiet', !/is long/.test(banner()), banner());
+
   // Failing saves are visible, and recover.
   failWrites = 'Resource::kQuotaBytes quota exceeded';
-  show([['u', '[ctxsync:context] ...'], ['a', 'recap'], ['u', 'n2'], ['a', 'n3']]); await settle();
+  show(long.concat([['u', 'n2'], ['a', 'n3']])); await settle();
   check('a failed save shows a banner', /not being saved/.test(banner()) && /no room/.test(banner()), banner());
   const popup = await ask({ type: 'status' });
   check('popup is told about it too', /no room/.test(popup.saveError || ''), popup.saveError);
@@ -115,8 +147,8 @@
   chrome.runtime.id = undefined;
   show([['u', 'x']]); await settle();
   check('after an extension update the tab asks for a reload', /Reload this page/.test(banner()), banner());
-
+})().then(() => {
   lines.push(lines.some((l) => l.startsWith('FAIL')) ? 'PAGE TESTS FAILED' : 'PAGE TESTS PASSED');
   document.getElementById('out').textContent = lines.join('\n');
-})().catch((e) => { document.getElementById('out').textContent = lines.join('\n') + '\nPAGE TESTS FAILED: ' + e.stack; });
+}).catch((e) => { document.getElementById('out').textContent = lines.join('\n') + '\nPAGE TESTS FAILED: ' + e.stack; });
 </script></body></html>

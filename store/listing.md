@@ -25,12 +25,14 @@ Long claude.ai chats get slow, eventually have to stop, and a new chat starts wi
 HOW IT WORKS
 • Link a chat to a thread (one thread per project).
 • Every reply is saved automatically, on your own computer.
-• Every few messages, ContextSync asks Claude to update a short summary of the project. The request is added to a message you're already sending, so it never costs an extra message.
+• When enough has changed, ContextSync asks Claude to update a short summary of the project. The request is added to a message you're already sending, so it never costs an extra message.
 • When you start a new chat, pick the thread and click "Continue thread". The summary and recent messages are put in the message box for you to check and send.
 • Go back to an older chat, and a banner offers to catch it up on what happened in the newer one.
 
 FEATURES
-• Automatic handoff summaries (every 2–12 messages, or off)
+• Automatic handoff summaries, timed by how much has changed
+• Chat size meter, with a prompt to move on when a chat gets long
+• Common API keys and passwords are hidden before saving
 • Continue a thread in any new chat
 • Catch-up for older chats
 • Copy the context to paste anywhere

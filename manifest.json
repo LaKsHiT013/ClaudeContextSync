@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "ContextSync – Chat Continuity for claude.ai",
   "short_name": "ContextSync",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "description": "Carry a project's context from one claude.ai chat to the next, with automatic summaries. Stored only in your browser.",
   "permissions": ["storage", "unlimitedStorage"],
   "host_permissions": ["https://claude.ai/*"],

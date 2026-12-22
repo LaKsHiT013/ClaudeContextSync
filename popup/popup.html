@@ -22,20 +22,26 @@
   </section>
 
   <section>
-    <h2>Automatic summary</h2>
+    <h2>Settings</h2>
     <label class="auto">
-      Update the summary every
-      <select id="auto-every">
-        <option value="0">— off —</option>
-        <option value="2">2</option>
-        <option value="3">3</option>
-        <option value="5">5</option>
-        <option value="8">8</option>
-        <option value="12">12</option>
+      Update the summary
+      <select id="summary-mode">
+        <option value="often">often</option>
+        <option value="normal">normally</option>
+        <option value="rarely">rarely</option>
+        <option value="off">only near the limit</option>
       </select>
-      messages
     </label>
-    <p class="muted small">Added to a message you're already sending, so it costs no extra message. When claude.ai warns that the limit is close, it happens on your next message regardless.</p>
+    <p class="muted small">Based on how much was written since the last one. It is added to a message you're already sending, so it costs no extra message.</p>
+    <label class="auto">
+      Suggest a new chat at
+      <select id="long-chat">
+        <option value="20000">20k tokens</option>
+        <option value="40000">40k tokens</option>
+        <option value="80000">80k tokens</option>
+        <option value="0">never</option>
+      </select>
+    </label>
   </section>
 
   <section>

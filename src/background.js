@@ -21,10 +21,18 @@ function explain(error) {
     : text;
 }
 
+function enqueue(change) {
+  const job = queue.then(() => run(change));
+  queue = job.catch(() => {}); // a failed save must not block the next one
+  return job;
+}
+
+chrome.runtime.onInstalled.addListener(({ reason }) => {
+  if (reason === 'update') enqueue({ op: 'hideSecrets' }).catch((e) => console.error('ContextSync:', e));
+});
+
 chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
   if (!msg || msg.type !== 'ctxsync-write') return false;
-  const job = queue.then(() => run(msg));
-  queue = job.catch(() => {}); // a failed save must not block the next one
-  job.then((result) => reply({ ok: true, result }), (e) => reply({ ok: false, error: explain(e) }));
+  enqueue(msg).then((result) => reply({ ok: true, result }), (e) => reply({ ok: false, error: explain(e) }));
   return true; // async reply
 });

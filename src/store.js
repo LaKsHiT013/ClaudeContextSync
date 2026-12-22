@@ -2,7 +2,7 @@
  * Saved data, in chrome.storage.local:
  *   threads:  { [threadId]: Thread }
  *   links:    { [chatId]: threadId }   which claude.ai chat belongs to which thread
- *   settings: { account: 'Personal', autoEvery: 3 }
+ *   settings: { account: 'Personal', autoSummary: 'normal', longChat: 40000 }
  *
  * Anyone may read. Changes go through write(), which hands them to background.js;
  * the available changes are listed in applyOp() in core.js.

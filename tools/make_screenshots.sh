@@ -23,12 +23,15 @@ EOF
 PROFILE="$(mktemp -d)"
 trap 'rm -rf "$PROFILE"' EXIT
 n=1
-for mode in linked new catchup; do
+for mode in linked long new catchup; do
   "$CHROME" --headless=new --disable-gpu --hide-scrollbars --no-first-run \
-    --user-data-dir="$PROFILE" --allow-file-access-from-files \
+    --user-data-dir="$PROFILE/$mode" --allow-file-access-from-files \
     --window-size=1280,800 --virtual-time-budget=4000 \
     --screenshot="$OUT/screenshot-$n-$mode.png" \
-    "file://$SRC/frame.html?mode=$mode" >/dev/null 2>&1
-  echo "wrote store/screenshots/screenshot-$n-$mode.png"
+    "file://$SRC/frame.html?mode=$mode" >/dev/null 2>&1 &
+  pids[n]=$!
   n=$((n + 1))
 done
+for pid in "${pids[@]}"; do wait "$pid"; done
+rm -f "$SRC/popup-demo.html"
+ls "$OUT"/*.png

@@ -31,7 +31,8 @@
   <script>
     const mode = new URLSearchParams(location.search).get('mode') || 'linked';
     const text = {
-      linked: ['Every reply saved.<br />Summaries written for you.', 'Link a claude.ai chat to a project thread and ContextSync keeps it saved on your computer.', 'Every few messages it asks Claude to update a handoff summary, inside a message you were sending anyway.'],
+      linked: ['Every reply saved.<br />Summaries written for you.', 'Link a claude.ai chat to a project thread and ContextSync keeps it saved on your computer.', 'When enough has changed, it asks Claude to update a handoff summary, inside a message you were sending anyway.'],
+      long: ['Know when a chat gets too long.', 'Long chats use up your limit faster. ContextSync shows how big a chat is and tells you when to move on.', 'One click opens a new chat with the summary and recent messages ready to send.'],
       new: ['Pick up where you left off, in any new chat.', 'Open a new chat, choose the thread, click “Continue thread”.', 'The summary and recent messages go into the message box for you to check and send.'],
       catchup: ['Older chats catch up automatically.', 'Back in an earlier chat? ContextSync shows what happened in the newer one and adds it in one click.', 'Everything stays in your browser. No account, no server, no tracking.'],
     }[mode];

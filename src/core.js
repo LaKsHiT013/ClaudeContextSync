@@ -88,26 +88,100 @@
     ].join('\n');
   }
 
-  /** Real user messages written since the last summary (all chats of the thread). */
-  function userMessagesSinceSummary(thread) {
-    return timeline(thread).filter((m) => m.role === 'user' && (!thread.summaryAt || m.seenAt > thread.summaryAt)).length;
+  // ---------- size ----------
+
+  // How much new conversation makes an automatic summary due, in tokens. Kept below what
+  // fits in a new chat's context (DEFAULT_BUDGET), so little is ever cut.
+  const SUMMARY_AFTER = { often: 1500, normal: 3500, rarely: 5000, off: 0 };
+  const LONG_CHAT = 40000;
+
+  function resolveSettings(settings) {
+    const mode = settings.autoSummary in SUMMARY_AFTER ? settings.autoSummary : settings.autoEvery === 0 ? 'off' : 'normal';
+    return {
+      summaryMode: mode,
+      summaryAfter: SUMMARY_AFTER[mode],
+      longChat: typeof settings.longChat === 'number' ? settings.longChat : LONG_CHAT, // 0 = never warn
+    };
+  }
+
+  /** Rough token count: about 4 characters each in English and code, fewer in other scripts. */
+  function estimateTokens(text) {
+    const other = (text.match(/[^\x00-\x7f]/g) || []).length;
+    return Math.ceil((text.length - other) / 4 + other / 1.5);
+  }
+
+  /** Everything Claude has to re-read in this chat, including context we inserted. */
+  function chatTokens(thread, chatId) {
+    const seg = thread.segments[chatId];
+    return seg ? seg.messages.reduce((sum, m) => sum + estimateTokens(m.text), 0) : 0;
+  }
+
+  /** Conversation the summary does not cover yet (all chats of the thread). */
+  function newTokens(thread) {
+    return timeline(thread)
+      .filter((m) => !thread.summaryAt || m.seenAt > thread.summaryAt)
+      .reduce((sum, m) => sum + estimateTokens(m.text), 0);
+  }
+
+  /** Would a new chat get everything, or would older messages be cut to fit? */
+  function fitsInNewChat(thread) {
+    const msgs = timeline(thread).filter((m) => !thread.summaryAt || m.seenAt > thread.summaryAt);
+    const room = DEFAULT_BUDGET - (thread.summary || '').length - 600; // 600: the fixed text
+    return msgs.reduce((sum, m) => sum + m.text.length + 60, 0) <= room;
   }
 
   /**
    * Should the next message sent in this chat carry a summary request?
-   * every: send one every N user messages (0 = only when the limit is near).
+   * after: how many tokens of new conversation make one due (0 = only near the limit).
    */
-  function shouldAutoSummarize(thread, chatId, opts) {
-    const every = opts && typeof opts.every === 'number' ? opts.every : 3;
+  function shouldAutoSummarize(thread, chatId, { after, nearLimit }) {
     const seg = thread.segments[chatId];
-    if (seg) {
-      // Asked in the latest message already: never ask in two messages in a row.
-      const lastUser = [...seg.messages].reverse().find((m) => m.role === 'user');
-      if (lastUser && lastUser.text.includes(MARK_AUTO)) return false;
+    // Asked in the latest message already: never ask in two messages in a row.
+    const lastUser = seg && [...seg.messages].reverse().find((m) => m.role === 'user');
+    if (lastUser && lastUser.text.includes(MARK_AUTO)) return false;
+    if (nearLimit) return true;
+    return after > 0 && newTokens(thread) >= after;
+  }
+
+  // ---------- secrets ----------
+
+  const HIDDEN = '[hidden]';
+  const SECRETS = [
+    /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g,
+    /\bsk-[A-Za-z0-9_-]{20,}/g, // Anthropic, OpenAI
+    /\b[srp]k_(?:live|test)_[A-Za-z0-9]{16,}/g, // Stripe
+    /\bgh[pousr]_[A-Za-z0-9]{30,}/g,
+    /\bgithub_pat_[A-Za-z0-9_]{30,}/g,
+    /\bglpat-[A-Za-z0-9_-]{20,}/g,
+    /\bxox[abeprs]-[A-Za-z0-9-]{10,}/g, // Slack
+    /\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/g, // AWS
+    /\bAIza[A-Za-z0-9_-]{35}/g, // Google
+    /\b(?:hf|npm)_[A-Za-z0-9]{30,}/g,
+    /\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]+/g, // JWT
+  ];
+  const SECRET_NAME = '(?:password|passwd|pwd|secret|api[_-]?key|(?:access|auth|refresh)[_-]?token|(?:secret|private)[_-]?(?:access[_-]?)?key)';
+  const ASSIGNED = new RegExp(`(${SECRET_NAME}["']?\\s*[:=]\\s*)(?:(["'\`])([^"'\`\\s]{6,200})\\2|([^\\s"'\`,;(){}<>[\\]$]{8,200}))`, 'gi');
+
+  /** Remove obvious keys and passwords. Running it twice changes nothing more. */
+  function hideSecrets(text) {
+    let out = text;
+    for (const re of SECRETS) out = out.replace(re, HIDDEN);
+    out = out.replace(/(\bBearer\s+)[A-Za-z0-9._~+/-]{20,}=*/g, `$1${HIDDEN}`);
+    out = out.replace(/(:\/\/[^\s:@/]{1,100}:)[^\s@/]{1,200}(?=@)/g, `$1${HIDDEN}`);
+    return out.replace(ASSIGNED, (all, name, quote, quoted, bare) => {
+      const value = quoted || bare;
+      // Plain words and code ("password: string", "apiKey = config.key1") are not secrets.
+      if (!/[\d!@#%^&*]/.test(value) || /^[A-Za-z_]\w*(?:\.\w+)+$/.test(value) || value.includes('${')) return all;
+      return name + (quote || '') + HIDDEN + (quote || '');
+    });
+  }
+
+  function hideSecretsInThread(thread) {
+    const segments = {};
+    for (const [id, seg] of Object.entries(thread.segments)) {
+      segments[id] = { ...seg, messages: seg.messages.map((m) => ({ ...m, text: hideSecrets(m.text) })) };
     }
-    if (opts && opts.nearLimit) return true;
-    if (!every) return false;
-    return userMessagesSinceSummary(thread) >= every;
+    return { ...thread, summary: thread.summary && hideSecrets(thread.summary), segments };
   }
 
   function sameMessage(a, b) {
@@ -194,10 +268,11 @@
   function upsertSegment(thread, capture, at) {
     const when = at || nowIso();
     const t = JSON.parse(JSON.stringify(thread));
+    const page = capture.messages.map((m) => ({ role: m.role, text: hideSecrets(m.text) }));
     const prev = t.segments[capture.chatId];
-    const prevMsgs = prev ? prev.messages : [];
+    const prevMsgs = prev ? prev.messages.map((m) => ({ ...m, text: hideSecrets(m.text) })) : [];
 
-    const messages = mergeMessages(prevMsgs, capture.messages, when);
+    const messages = mergeMessages(prevMsgs, page, when);
 
     const changed =
       !prev ||
@@ -266,10 +341,12 @@
     const parts = [];
     let used = 0;
     let dropped = 0;
+    // Trim long messages only when there is not enough room for all of them.
+    const max = msgs.reduce((sum, m) => sum + m.text.length + 60, 0) <= budget ? Infinity : PER_MESSAGE_MAX;
     for (let i = msgs.length - 1; i >= 0; i--) {
       const m = msgs[i];
       const who = m.role === 'user' ? `User (${m.account})` : 'Claude';
-      const block = `**${who}:**\n${clip(m.text, PER_MESSAGE_MAX)}\n`;
+      const block = `**${who}:**\n${clip(m.text, max)}\n`;
       if (used + block.length > budget) {
         dropped = i + 1;
         break;
@@ -289,7 +366,7 @@
 
     const lines = [
       MARK_CONTEXT,
-      `We are continuing an ongoing thread: "${thread.name}". The previous chat hit a usage limit, so here is the context carried over.`,
+      `We are continuing an ongoing thread: "${thread.name}" from an earlier chat. Here is the context carried over.`,
       'Read it, reply with a short recap of where we left off and the next step, then wait for my next message.',
       '',
     ];
@@ -466,7 +543,14 @@
         return { patch: { threads } };
       case 'restore':
         if (!isBackup(args.data)) throw new Error('This is not a valid ContextSync backup.');
+        for (const [id, t] of Object.entries(args.data.threads)) args.data.threads[id] = hideSecretsInThread(t);
         return { patch: mergeStores(state, args.data) };
+      case 'hideSecrets': {
+        // Chats saved before version 1.1 were stored as they were.
+        for (const [id, t] of Object.entries(threads)) threads[id] = hideSecretsInThread(t);
+        const changed = JSON.stringify(threads) !== JSON.stringify(state.threads);
+        return { patch: changed ? { threads } : null };
+      }
       default:
         throw new Error('Unknown change: ' + op);
     }
@@ -481,7 +565,12 @@
     MARK_AUTO,
     cleanText,
     buildAutoSummarySuffix,
-    userMessagesSinceSummary,
+    resolveSettings,
+    estimateTokens,
+    chatTokens,
+    newTokens,
+    fitsInNewChat,
+    hideSecrets,
     shouldAutoSummarize,
     HANDOFF_START,
     HANDOFF_END,

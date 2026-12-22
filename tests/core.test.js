@@ -126,7 +126,7 @@ test('budget keeps the newest messages and notes omissions', function () {
 });
 
 test('very long single message is clipped head and tail', function () {
-  var big = 'START' + new Array(10000).join('y') + 'END';
+  var big = 'START' + new Array(30000).join('y') + 'END';
   var t = C.upsertSegment(C.createThread('P'), { chatId: 'A', account: 'x', messages: [u(big)] }, T1).thread;
   var p = C.buildContextPrompt(t);
   ok(p.indexOf('START') > 0 && p.indexOf('END') > 0 && p.indexOf('trimmed') > 0);
@@ -152,29 +152,110 @@ test('markdown export lists summary and timeline', function () {
   ok(md.indexOf('# My Project') === 0 && md.indexOf('### User · Acc A') > 0 && md.indexOf('hello') > 0);
 });
 
-test('auto summary: armed after N user messages, not twice in a row, reset by summary', function () {
-  var msgs = [u('q1'), a('a1'), u('q2'), a('a2')];
-  var t = C.upsertSegment(C.createThread('P'), { chatId: 'A', account: 'x', messages: msgs }, T1).thread;
-  eq(C.userMessagesSinceSummary(t), 2);
-  ok(!C.shouldAutoSummarize(t, 'A', { every: 3 }), 'not yet at 2');
-  ok(C.shouldAutoSummarize(t, 'A', { every: 3, nearLimit: true }), 'near limit forces it');
-  ok(!C.shouldAutoSummarize(t, 'A', { every: 0 }), 'off');
+function words(n) { return new Array(n + 1).join('word '); } // 5 characters each
 
-  msgs = msgs.concat([u('q3'), a('a3')]);
-  t = C.upsertSegment(t, { chatId: 'A', account: 'x', messages: msgs }, T2).thread;
-  ok(C.shouldAutoSummarize(t, 'A', { every: 3 }), 'armed at 3');
+test('auto summary: due by amount of new text, not twice in a row, reset by summary', function () {
+  var opts = { after: 1000 };
+  var msgs = [u('ok'), a('Done.'), u('thanks'), a('Welcome!'), u('hi'), a('Hello'), u('yes'), a('Sure')];
+  var t = cap(C.createThread('P'), 'A', msgs, T1);
+  ok(!C.shouldAutoSummarize(t, 'A', opts), 'many tiny messages are not worth a summary');
+  ok(C.shouldAutoSummarize(t, 'A', { after: 1000, nearLimit: true }), 'near limit forces it');
 
-  // The 4th message carries the request; reply not in yet -> do not ask again.
-  msgs = msgs.concat([u('q4' + C.buildAutoSummarySuffix())]);
-  t = C.upsertSegment(t, { chatId: 'A', account: 'x', messages: msgs }, T3).thread;
-  ok(!C.shouldAutoSummarize(t, 'A', { every: 3, nearLimit: true }), 'already asked');
+  msgs = msgs.concat([u('explain'), a(words(1000))]);
+  t = cap(t, 'A', msgs, T2);
+  ok(C.shouldAutoSummarize(t, 'A', opts), 'one long reply is');
+  ok(!C.shouldAutoSummarize(t, 'A', { after: 0 }), 'off');
 
-  // Reply arrives with the summary -> counter resets.
-  msgs = msgs.concat([a('answer 4\n' + C.HANDOFF_START + '\nSUM\n' + C.HANDOFF_END)]);
-  t = C.upsertSegment(t, { chatId: 'A', account: 'x', messages: msgs }, T4).thread;
-  eq(t.summary, 'SUM');
-  eq(C.userMessagesSinceSummary(t), 0);
-  ok(!C.shouldAutoSummarize(t, 'A', { every: 3 }));
+  msgs = msgs.concat([u('next' + C.buildAutoSummarySuffix())]);
+  t = cap(t, 'A', msgs, T3);
+  ok(!C.shouldAutoSummarize(t, 'A', { after: 1000, nearLimit: true }), 'already asked');
+
+  msgs = msgs.concat([a('answer\n' + C.HANDOFF_START + '\nSUM\n' + C.HANDOFF_END)]);
+  t = cap(t, 'A', msgs, T4);
+  eq(C.newTokens(t), 0);
+  ok(!C.shouldAutoSummarize(t, 'A', opts));
+});
+
+test('settings: defaults, and the 1.0 "off" choice is kept', function () {
+  eq(C.resolveSettings({}), { summaryMode: 'normal', summaryAfter: 3500, longChat: 40000 });
+  eq(C.resolveSettings({ autoEvery: 0 }).summaryMode, 'off');
+  eq(C.resolveSettings({ autoEvery: 0, autoSummary: 'often', longChat: 0 }), { summaryMode: 'often', summaryAfter: 1500, longChat: 0 });
+});
+
+test('chat size counts one chat, inserted context included', function () {
+  var t = cap(C.createThread('P'), 'A', [u(words(800))], T1);
+  t = cap(t, 'B', [u(C.MARK_CONTEXT + words(400)), a('ok')], T2);
+  ok(Math.abs(C.chatTokens(t, 'A') - 1000) < 5, C.chatTokens(t, 'A'));
+  ok(Math.abs(C.chatTokens(t, 'B') - 505) < 5, C.chatTokens(t, 'B'));
+  eq(C.chatTokens(t, 'none'), 0);
+});
+
+test('"ready for a new chat" means the context really is complete', function () {
+  [100, 3000, 4500, 4700, 5000, 9000].forEach(function (n) {
+    var t = cap(C.createThread('P'), 'A', [u('q'), a('FIRST ' + words(n)), u('LAST')], T1);
+    var p = C.buildContextPrompt(t);
+    if (C.fitsInNewChat(t)) ok(p.length <= 24000 && !/trimmed|omitted/.test(p), 'cut at ' + n);
+  });
+  ok(C.fitsInNewChat(cap(C.createThread('P'), 'A', [a(words(3000))], T1)));
+  ok(!C.fitsInNewChat(cap(C.createThread('P'), 'A', [a(words(9000))], T1)));
+});
+
+// ---------- secrets ----------
+// Split up so that secret scanners do not flag this file.
+
+var S1 = 'sk-' + 'ant-api03-AbCdEf123456789012345678';
+var SECRET_CASES = [
+  ['my key is ' + S1 + ' ok', 'my key is [hidden] ok'],
+  ['gh' + 'p_' + new Array(37).join('a'), '[hidden]'],
+  ['AK' + 'IAABCDEFGHIJKLMNOP', '[hidden]'],
+  ['-----BEGIN RSA ' + 'PRIVATE KEY-----\nabc\n-----END RSA ' + 'PRIVATE KEY----- after', '[hidden] after'],
+  ['DB_PASSWORD=hunter2hunter2', 'DB_PASSWORD=[hidden]'],
+  ['{"api_key": "abc123def456"}', '{"api_key": "[hidden]"}'],
+  ['Authorization: Bearer abcdefghij0123456789XYZ', 'Authorization: Bearer [hidden]'],
+  ['postgres://admin:s3cret@db.host/app', 'postgres://admin:[hidden]@db.host/app'],
+];
+var NOT_SECRETS = [
+  'Reset your password: choose something longer', 'password: string', 'const apiKey = process.env.API_KEY2;',
+  'api_key=config.key1', 'secret = getSecret(1234)', 'PASSWORD=${DB_PASSWORD_1}', 'https://claude.ai/chat/1234-abcd',
+  'email me@example.com at 10:30', 'the task-force and risk-adjusted-return-on-capital', '<input type="password" id="pw1">',
+];
+
+test('keys and passwords are hidden, ordinary text and code are not', function () {
+  SECRET_CASES.forEach(function (c) {
+    eq(C.hideSecrets(c[0]), c[1]);
+    eq(C.hideSecrets(c[1]), c[1], 'second run');
+  });
+  NOT_SECRETS.forEach(function (x) { eq(C.hideSecrets(x), x); });
+});
+
+test('secrets never reach the saved data, also from backups and older versions', function () {
+  var state = { threads: {}, links: {}, settings: {} };
+  function run(op, args) {
+    var r = C.applyOp(state, op, args);
+    for (var k in r.patch || {}) state[k] = r.patch[k];
+    return r;
+  }
+  var id = run('createThread', { name: 'P' }).result.id;
+  run('link', { chatId: 'A', threadId: id });
+  var msgs = [u('use ' + S1), a('Using ' + S1)];
+  run('capture', { chatId: 'A', url: '', messages: msgs });
+  ok(JSON.stringify(state).indexOf(S1) === -1, 'capture');
+  eq(run('capture', { chatId: 'A', url: '', messages: msgs }).patch, null, 'saving again changes nothing');
+
+  var old = JSON.parse(JSON.stringify(state));
+  old.threads[id].segments.A.messages[0].text = 'use ' + S1;
+  old.threads[id].summary = 'Key: ' + S1;
+  run('restore', { data: old });
+  ok(JSON.stringify(state).indexOf(S1) === -1, 'restore');
+
+  state.threads[id].segments.A.messages[0].text = 'use ' + S1;
+  run('capture', { chatId: 'A', url: '', messages: msgs.concat([u('more')]) });
+  eq(texts(state.threads[id], 'A').length, 3, 'no duplicate of the old copy');
+
+  state.threads[id].segments.A.messages[0].text = 'use ' + S1;
+  run('hideSecrets');
+  ok(JSON.stringify(state).indexOf(S1) === -1, 'upgrade');
+  eq(run('hideSecrets').patch, null);
 });
 
 test('auto summary bookkeeping is stripped from saved conversation', function () {

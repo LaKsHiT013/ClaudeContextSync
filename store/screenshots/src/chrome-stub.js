@@ -38,14 +38,15 @@
   const data = {
     threads: { t1: planner, t2: essay },
     links: { chatB: 't1', e1: 't2' },
-    settings: { account: 'Work', autoEvery: 3 },
+    settings: { account: 'Work', autoSummary: 'normal' },
   };
 
   const statusByMode = {
-    linked: { ok: true, chatId: 'chatB', messageCount: 6, userCount: 3, replyCount: 3, composerFound: true, streaming: false, limit: false, nearLimit: false, threadId: 't1', pendingCatchUp: 0, pendingThreadId: null, autoArmed: false, sinceSummary: 1 },
-    new: { ok: true, chatId: null, messageCount: 0, userCount: 0, replyCount: 0, composerFound: true, streaming: false, limit: false, nearLimit: false, threadId: null, pendingCatchUp: 0, pendingThreadId: null, autoArmed: false, sinceSummary: 0 },
-    catchup: { ok: true, chatId: 'chatA', messageCount: 4, userCount: 2, replyCount: 2, composerFound: true, streaming: false, limit: false, nearLimit: false, threadId: 't1', pendingCatchUp: 6, pendingThreadId: null, autoArmed: true, sinceSummary: 3 },
+    linked: { ok: true, chatId: 'chatB', messageCount: 6, userCount: 3, replyCount: 3, composerFound: true, streaming: false, limit: false, nearLimit: false, threadId: 't1', pendingCatchUp: 0, pendingThreadId: null, autoArmed: false, chatTokens: 18200, newTokens: 1300, summaryAfter: 3500, longChat: 40000 },
+    new: { ok: true, chatId: null, messageCount: 0, userCount: 0, replyCount: 0, composerFound: true, streaming: false, limit: false, nearLimit: false, threadId: null, pendingCatchUp: 0, pendingThreadId: null, autoArmed: false, chatTokens: 0, newTokens: 0, summaryAfter: 3500, longChat: 40000 },
+    catchup: { ok: true, chatId: 'chatA', messageCount: 4, userCount: 2, replyCount: 2, composerFound: true, streaming: false, limit: false, nearLimit: false, threadId: 't1', pendingCatchUp: 6, pendingThreadId: null, autoArmed: false, chatTokens: 9400, newTokens: 900, summaryAfter: 3500, longChat: 40000 },
   };
+  statusByMode.long = { ...statusByMode.linked, chatTokens: 43800, newTokens: 600 };
   if (mode === 'catchup') data.settings.account = 'Personal';
   if (mode === 'catchup') data.links.chatA = 't1';
 

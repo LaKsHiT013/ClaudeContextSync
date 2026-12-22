@@ -216,6 +216,22 @@
     document.body.appendChild(b);
   }
 
+  /** Run a banner button; if it cannot be done, say why. */
+  async function bannerAction(fn) {
+    let res;
+    try {
+      res = await fn();
+    } catch (e) {
+      return onSaveFailed(e);
+    }
+    removeBanner();
+    if (!res.ok) showBanner('ContextSync: ' + esc(res.error), [{ label: 'OK', onClick: () => refreshBanner().catch(() => {}) }]);
+  }
+
+  // "Later" on the long-chat banner: the size at which to bring it up again in this tab.
+  const LATER_KEY = 'ctxsync-later:';
+  const remindAt = (chatId) => Number(sessionStorage.getItem(LATER_KEY + chatId)) || 0;
+
   function esc(s) {
     return String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
   }
@@ -229,8 +245,8 @@
     if (!thread) return removeBanner();
 
     const nearLimit = nearLimitVisible();
-    const every = typeof settings.autoEvery === 'number' ? settings.autoEvery : 3;
-    autoArmed = C.shouldAutoSummarize(thread, chatId, { every, nearLimit });
+    const { summaryAfter, longChat } = C.resolveSettings(settings);
+    autoArmed = C.shouldAutoSummarize(thread, chatId, { after: summaryAfter, nearLimit });
 
     if (saveError) {
       return showBanner(`ContextSync: <b>this chat is not being saved.</b> ${esc(saveError)}`, [
@@ -239,7 +255,7 @@
     }
 
     if (limitVisible()) {
-      return showBanner(`ContextSync: limit reached. <b>${esc(thread.name)}</b> is saved — on your other account, open a new chat and use “Continue thread”.`, [
+      return showBanner(`ContextSync: limit reached. <b>${esc(thread.name)}</b> is saved. When you can chat again, open a new chat and use “Continue thread”.`, [
         { label: 'OK', onClick: removeBanner },
       ]);
     }
@@ -250,6 +266,16 @@
         { label: 'Add catch-up', onClick: () => injectCatchUp(thread.id, chatId).catch(onSaveFailed) },
         { label: 'Later', onClick: () => { bannerDismissedFor = chatId + pending.length; removeBanner(); } },
       ]);
+    }
+    const size = C.chatTokens(thread, chatId);
+    if (longChat && size >= longChat && size >= remindAt(chatId)) {
+      const later = { label: 'Later', onClick: () => { sessionStorage.setItem(LATER_KEY + chatId, String(Math.round(size * 1.5))); removeBanner(); } };
+      const about = `ContextSync: this chat is long (about ${Math.round(size / 1000)}k tokens), so each message uses more of your limit.`;
+      return C.fitsInNewChat(thread)
+        ? showBanner(`${about} <b>${esc(thread.name)}</b> is ready to continue in a new chat.`, [
+            { label: 'Continue in new chat', onClick: () => bannerAction(continueInNewChat) }, later])
+        : showBanner(`${about} Update the summary first, then continue in a new chat.`, [
+            { label: 'Ask for summary', onClick: () => bannerAction(async () => insertIntoComposer(C.buildHandoffRequest())) }, later]);
     }
     if (nearLimit && autoArmed) {
       return showBanner('ContextSync: you are close to the limit. Your next message will also ask Claude to update the handoff summary.', [
@@ -333,6 +359,37 @@
     return res;
   }
 
+  // Opening a new chat reloads the page, so the thread to continue waits in this tab's
+  // session storage (only its id, not its contents).
+  const CONTINUE_KEY = 'ctxsync-continue';
+
+  async function continueInNewChat() {
+    if (draftText()) return { ok: false, error: 'You have an unsent message. Send or clear it first.' };
+    if (isStreaming()) return { ok: false, error: 'Claude is still writing. Try again when the reply is done.' };
+    const saved = await capture(true);
+    if (!saved.ok) return saved;
+    const { links } = await Store.load();
+    sessionStorage.setItem(CONTINUE_KEY, links[currentChatId]);
+    setTimeout(() => location.assign('/new'), 50); // let the popup get its answer first
+    return { ok: true };
+  }
+
+  async function finishContinue() {
+    const threadId = sessionStorage.getItem(CONTINUE_KEY);
+    sessionStorage.removeItem(CONTINUE_KEY);
+    if (!threadId || currentChatId) return;
+    for (let i = 0; i < 60 && !findComposer(); i++) await new Promise((r) => setTimeout(r, 250));
+    await new Promise((r) => setTimeout(r, 500)); // the editor needs a moment after it appears
+    const thread = await Store.getThread(threadId);
+    const res = await injectContext(threadId);
+    showBanner(
+      res.ok
+        ? `ContextSync: the context of <b>${esc(thread.name)}</b> is in the message box. Check it and press Enter.`
+        : `ContextSync: ${esc(res.error)} Use “Continue thread” in the ContextSync popup.`,
+      [{ label: 'OK', onClick: removeBanner }],
+    );
+  }
+
   async function injectCatchUp(threadId, chatId) {
     const at = C.nowIso(); // messages saved after this moment are not in the prompt
     const thread = await Store.getThread(threadId);
@@ -348,7 +405,7 @@
 
   async function status() {
     const chatId = C.chatIdFromUrl(location.href);
-    const { links, threads } = await Store.load();
+    const { links, threads, settings } = await Store.load();
     const thread = chatId ? threads[links[chatId]] : null;
     return {
       ok: true,
@@ -365,7 +422,9 @@
       saveError,
       nearLimit: nearLimitVisible(),
       autoArmed,
-      sinceSummary: thread ? C.userMessagesSinceSummary(thread) : 0,
+      chatTokens: thread ? C.chatTokens(thread, chatId) : 0,
+      newTokens: thread ? C.newTokens(thread) : 0,
+      ...C.resolveSettings(settings),
     };
   }
 
@@ -391,6 +450,8 @@
           return capture(true);
         case 'injectContext':
           return injectContext(msg.threadId);
+        case 'continueInNewChat':
+          return continueInNewChat();
         case 'injectCatchUp':
           return injectCatchUp(msg.threadId, C.chatIdFromUrl(location.href));
         case 'requestHandoff':
@@ -431,4 +492,5 @@
   });
 
   scheduleCapture();
+  finishContinue().catch(() => {});
 })();

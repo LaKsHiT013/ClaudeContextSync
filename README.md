@@ -18,7 +18,7 @@ were doing. The usual fix is to write handover notes by hand and paste them in.
 ContextSync does that for you:
 
 - **Saves every reply** of the chats you link to a project thread
-- **Keeps a summary up to date** by asking Claude for one every few messages, inside
+- **Keeps a summary up to date** by asking Claude for one when enough has changed, inside
   a message you were already sending
 - **Continues the thread in a new chat**: the summary and recent messages go into
   the message box for you to check and send
@@ -47,32 +47,54 @@ _Coming soon._
 | When | What to do |
 | --- | --- |
 | **Starting a project** | Open a claude.ai chat, click the ContextSync icon, type a project name and click **Start thread**. From then on, the chat is saved after every reply. |
-| **While you work** | Nothing. Every few messages the summary updates on its own. You can also click **Ask Claude for a handoff summary** at any time. |
+| **While you work** | Nothing. The summary updates on its own when enough has changed. You can also click **Ask Claude for a handoff summary** at any time. |
 | **Continuing in a new chat** | Open a new chat, click the icon, pick the thread and click **Continue thread**. Check the text in the message box and press Enter. The new chat joins the thread. |
+| **When a chat gets long** | A banner offers **Continue in new chat**. It opens a new chat with the context already in the message box. |
 | **Going back to an older chat** | A banner offers **Add catch-up** with everything that happened in the newer chat. Press Enter to send it. |
 | **Using it elsewhere** | **Copy context** puts the context on your clipboard. **Export .md** saves the thread as a Markdown file. |
 
 ContextSync never sends a message on its own. It only fills in the message box, or
 adds a line to a message you are sending yourself.
 
-![Continue a thread in any new chat](store/screenshots/screenshot-2-new.png)
+![Continue a thread in any new chat](store/screenshots/screenshot-3-new.png)
+
+### Chat size
+
+The popup shows roughly how big the current chat is. Long chats use up your limit
+faster, because Claude has to take the whole conversation into account for every
+message. At 40k tokens (adjustable, or never) a banner suggests continuing in a new
+chat, and asks for a fresh summary first if the recent messages would not fit.
+
+The size is an estimate from the text of the messages. Attachments and Claude's
+hidden thinking are not counted.
+
+![Know when a chat gets too long](store/screenshots/screenshot-2-long.png)
 
 ### Automatic summary
 
-When a summary is due (every 3 messages by default, adjustable from 2 to 12 or off),
-pressing Enter adds a short request to the end of your message. Claude answers as
-usual and adds an updated summary at the end of its reply. ContextSync saves the
-summary and leaves both the request and the summary out of the saved conversation.
+A summary is due when enough new text has been written since the last one, so a few
+short messages don't trigger it but one long answer can. Choose how often in the
+popup: often, normally, rarely, or only near the limit. When one is due, pressing
+Enter adds a short request to the end of your message. Claude answers as usual and
+adds an updated summary at the end of its reply. ContextSync saves the summary and
+leaves both the request and the summary out of the saved conversation.
 
 This doesn't use an extra message, but those replies are a little longer. When
 claude.ai shows its "close to the limit" warning, the summary is requested on your
 next message even if it isn't due yet.
 
+### Hidden secrets
+
+Obvious API keys, access tokens, private keys and passwords are replaced with
+`[hidden]` before a chat is saved, so they don't end up in new chats, exports or
+backups. This works by recognizing common formats and can miss some. It doesn't
+change the chat on claude.ai: if you pasted a real key there, replace that key.
+
 ### What goes into the context
 
 - The latest summary, if there is one
-- The messages written after it, up to about 24,000 characters (newest kept first;
-  very long messages are trimmed in the middle)
+- The messages written after it, up to about 24,000 characters. If they don't fit,
+  the newest are kept and very long ones are trimmed in the middle
 
 ### Account label
 
@@ -80,7 +102,7 @@ If you use claude.ai with more than one account (for example personal and work),
 type a label in **This account** at the top of the popup. Saved messages show which
 account they came from.
 
-![Older chats catch up](store/screenshots/screenshot-3-catchup.png)
+![Older chats catch up](store/screenshots/screenshot-4-catchup.png)
 
 ## Privacy
 
@@ -127,7 +149,8 @@ Reload the tab once.
 the reason. Click **Try again**. If your disk is full, free up space first.
 
 **The summary request isn't added when I press Enter.** Check that the popup shows
-the chat as linked, and that the automatic summary isn't set to off.
+the chat as linked, and how close the
+next automatic summary is.
 
 ## Development
 
