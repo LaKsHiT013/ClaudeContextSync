@@ -74,7 +74,7 @@ Then tick all three statements:
 - I do not use or transfer user data to determine creditworthiness or for lending purposes
 
 **Privacy policy URL**
-Replace `YOUR-CONTACT-EMAIL` in `store/privacy-policy.html`, turn on GitHub Pages for the repo, and use:
+Turn on GitHub Pages for the repo, and use:
 https://lakshit013.github.io/ClaudeContextSync/store/privacy-policy.html
 
 ---
