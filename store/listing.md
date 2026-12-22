@@ -56,6 +56,9 @@ ContextSync saves the text of claude.ai chats the user links to a project thread
 **Permission justification: storage**
 Saves the user's threads (linked chat text, summaries) and settings in local extension storage on the user's device.
 
+**Permission justification: unlimitedStorage**
+Long chats add up. Without this, saving stops at about 10 MB and the user's newest messages would be lost. The data stays on the user's device.
+
 **Permission justification: host permission (https://claude.ai/*)**
 The extension works only on claude.ai. It reads the messages of chats the user links to a thread, and inserts context into the message box when the user asks it to.
 

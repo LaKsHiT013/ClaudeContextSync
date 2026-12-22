@@ -18,10 +18,21 @@
     toast.timer = setTimeout(() => (t.hidden = true), 2500);
   }
 
+  /** Run a handler and show the reason if it fails. */
+  function guard(fn) {
+    return async (e) => {
+      try {
+        await fn(e);
+      } catch (err) {
+        toast(err.message);
+      }
+    };
+  }
+
   function el(tag, attrs, ...children) {
     const n = document.createElement(tag);
     for (const [k, v] of Object.entries(attrs || {})) {
-      if (k === 'onclick') n.addEventListener('click', v);
+      if (k === 'onclick') n.addEventListener('click', guard(v));
       else if (k === 'class') n.className = v;
       else n.setAttribute(k, v);
     }
@@ -117,6 +128,7 @@
       if (p.userCount && !p.replyCount) {
         box.append(el('p', { class: 'warn' }, 'Claude’s replies are not being detected on this page. See “If messages are missing” in the README.'));
       }
+      if (p.saveError) box.append(el('p', { class: 'warn' }, 'This chat is not being saved. ' + p.saveError));
       const stack = el('div', { class: 'stack' },
         el('button', { onclick: () => act({ type: 'capture' }, 'Saved.') }, 'Save now'),
         el('button', {
@@ -150,8 +162,7 @@
     box.append(
       el('div', { class: 'row' }, name, el('button', {
         onclick: async () => {
-          const t = C.createThread(name.value || 'Untitled thread');
-          await Store.saveThread(t);
+          const t = await Store.write('createThread', { name: name.value });
           await act({ type: 'link', threadId: t.id }, `Started “${t.name}” from this chat.`);
         },
       }, 'Start thread')),
@@ -195,7 +206,7 @@
             onclick: async () => {
               const name = prompt('Rename thread', t.name);
               if (!name || !name.trim()) return;
-              await Store.saveThread({ ...t, name: name.trim() });
+              await Store.write('renameThread', { threadId: t.id, name: name.trim() });
               await render();
             },
           }, 'Rename'),
@@ -203,7 +214,7 @@
             class: 'ghost',
             onclick: async () => {
               if (!confirm(`Delete “${t.name}” and its saved context from this browser? This cannot be undone.`)) return;
-              await Store.deleteThread(t.id);
+              await Store.write('deleteThread', { threadId: t.id });
               await render();
             },
           }, 'Delete'),
@@ -224,13 +235,10 @@
     const file = e.target.files[0];
     if (!file) return;
     try {
-      const incoming = JSON.parse(await file.text());
-      if (!incoming.threads) throw new Error('not a ContextSync backup');
-      const current = await Store.load();
-      await Store.replaceAll(C.mergeStores(current, incoming));
+      await Store.write('restore', { data: JSON.parse(await file.text()) });
       toast('Backup merged.');
     } catch (err) {
-      toast('Could not read that file: ' + err.message);
+      toast('Could not restore: ' + err.message);
     }
     e.target.value = '';
     await render();
@@ -238,18 +246,18 @@
 
   // ---------- account label ----------
 
-  $('account').addEventListener('change', async (e) => {
-    await Store.setSettings({ account: e.target.value.trim() });
+  $('account').addEventListener('change', guard(async (e) => {
+    await Store.write('setSettings', { patch: { account: e.target.value.trim() } });
     await send({ type: 'capture' }); // relabel the current chat right away
     toast('Account label saved.');
     await render();
-  });
+  }));
 
-  $('auto-every').addEventListener('change', async (e) => {
-    await Store.setSettings({ autoEvery: Number(e.target.value) });
+  $('auto-every').addEventListener('change', guard(async (e) => {
+    await Store.write('setSettings', { patch: { autoEvery: Number(e.target.value) } });
     toast(Number(e.target.value) ? `Summary will update every ${e.target.value} messages.` : 'Automatic summary off (still runs when the limit is close).');
     await render();
-  });
+  }));
 
   // ---------- main ----------
 

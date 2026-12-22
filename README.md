@@ -94,6 +94,8 @@ Full policy: [store/privacy-policy.html](store/privacy-policy.html).
 ## Limitations
 
 - **Text only.** Attachments, images and artifacts are not saved.
+- **Edited messages.** If you edit a message or retry a reply, the saved copy follows
+  the version now on the page and drops the old one.
 - **One browser profile.** Each Chrome profile has its own storage. To move threads
   between profiles or computers, use **Back up (.json)** and **Restore** (restoring
   merges, it doesn't overwrite).
@@ -121,22 +123,28 @@ issue with the output so everyone gets the fix.
 **"Reload the claude.ai tab"** appears after installing or updating the extension.
 Reload the tab once.
 
+**A banner says "this chat is not being saved".** The save failed, and the banner gives
+the reason. Click **Try again**. If your disk is full, free up space first.
+
 **The summary request isn't added when I press Enter.** Check that the popup shows
 the chat as linked, and that the automatic summary isn't set to off.
 
 ## Development
 
 ```
-manifest.json            Manifest V3 (permissions: storage, claude.ai only)
+manifest.json            Manifest V3 (permissions: storage, unlimitedStorage, claude.ai only)
 src/core.js              pure logic: threads, merging, prompts, Markdown export
-src/store.js             chrome.storage.local wrapper
+src/background.js        the only writer of saved data, one change at a time
+src/store.js             reads saved data, sends changes to background.js
 src/selectors.js         claude.ai page selectors (update these when the layout changes)
 src/content.js           runs on claude.ai: saving, inserting text, banner, summary hook
 src/content.css          banner style
 popup/                   toolbar popup
 icons/                   extension icons
 tests/core.test.js       tests for src/core.js
-tools/build.sh           runs the tests and builds the store zip in dist/
+tests/page.html          tests of saving, on a fake claude.ai page
+tools/test_page.sh       runs tests/page.html in headless Chrome
+tools/build.sh           runs the core tests and builds the store zip in dist/
 tools/make_icons.py      draws the icons (Python standard library only)
 tools/make_screenshots.sh  renders the store screenshots with headless Chrome
 store/                   store listing text, privacy policy, screenshots
@@ -157,12 +165,18 @@ No Node on macOS? This runs the same tests:
 cat src/core.js tests/core.test.js | osascript -l JavaScript -
 ```
 
+Run the page tests (needs Chrome; set `CHROME` to its path if you're not on macOS):
+
+```bash
+bash tools/test_page.sh
+```
+
 ### Releasing
 
 1. Raise `version` in `manifest.json`.
-2. Build the zip (runs the tests first):
+2. Run the page tests, then build the zip (which runs the core tests first):
    ```bash
-   bash tools/build.sh
+   bash tools/test_page.sh && bash tools/build.sh
    ```
 3. Upload `dist/contextsync-<version>.zip` to the Chrome Web Store, and attach it to a
    GitHub Release so people can download it.

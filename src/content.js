@@ -14,6 +14,12 @@
   let bannerDismissedFor = null;
   let autoArmed = false; // next sent message gets the summary request appended
   let resending = false;
+  let pendingThreadId = null; // "Continue thread" was used in this tab's new chat
+  let shown = { chatId: null, el: null }; // which chat the messages on the page belong to
+  let chatChangedAt = 0;
+  let lastSaved = null; // what was last saved, to skip saves that would change nothing
+  let saveError = null;
+  let watchTimer = null;
 
   // ---------- reading the page ----------
 
@@ -99,42 +105,89 @@
 
   // ---------- capture ----------
 
-  async function capture(force) {
+  function noteChat() {
     const chatId = C.chatIdFromUrl(location.href);
+    if (chatId !== currentChatId) {
+      currentChatId = chatId;
+      chatChangedAt = Date.now();
+      bannerDismissedFor = null;
+      saveError = null;
+      refreshBanner().catch(() => {}); // the banner belonged to the previous chat
+      return true;
+    }
+    return false;
+  }
+
+  /** Right after switching chats, the page can still show the previous chat's messages. */
+  function showsPreviousChat(chatId) {
+    const el = document.querySelector(S.userMessage.join(','));
+    const stale = shown.chatId && shown.chatId !== chatId && el && el === shown.el && Date.now() - chatChangedAt < 10000;
+    if (!stale) shown = { chatId, el };
+    return stale;
+  }
+
+  async function capture(force) {
+    noteChat();
+    const chatId = currentChatId;
     if (!chatId) return { ok: false, error: 'Not inside a chat yet.' };
+    if (showsPreviousChat(chatId)) {
+      scheduleCapture();
+      return { ok: false, error: 'The chat is still loading. Try again in a moment.' };
+    }
     if (isStreaming() && !force) return { ok: false, error: 'Claude is still writing.' };
 
     const { links, settings } = await Store.load();
-    let threadId = links[chatId];
+    if (currentChatId !== C.chatIdFromUrl(location.href)) return { ok: false, error: 'The chat changed. Try again.' };
+    if (!links[chatId] && !pendingThreadId) return { ok: false, error: 'This chat is not linked to a thread.' };
 
-    // A new chat started with "Continue thread" gets linked as soon as it has an id.
-    if (!threadId && settings.pendingThreadId) {
-      threadId = settings.pendingThreadId;
-      await Store.link(chatId, threadId);
-      await Store.setSettings({ pendingThreadId: null });
-    }
-    if (!threadId) return { ok: false, error: 'This chat is not linked to a thread.' };
-
-    const thread = await Store.getThread(threadId);
-    if (!thread) return { ok: false, error: 'Linked thread was deleted.' };
-
+    // From here to the write, nothing waits: these messages belong to chatId.
     const messages = readMessages();
     if (!messages.length) return { ok: false, error: 'No messages found on the page.' };
 
-    const { thread: next, changed } = C.upsertSegment(thread, {
-      chatId,
-      url: location.origin + location.pathname,
-      account: settings.account || 'unknown account',
-      messages,
-    });
-    if (changed) await Store.saveThread(next);
+    if (!links[chatId]) {
+      // A chat started with "Continue thread" is linked once it has an id. An existing
+      // chat opened instead has more than one message from the user: leave it alone.
+      if (messages.filter((m) => m.role === 'user').length > 1) {
+        pendingThreadId = null;
+        return { ok: false, error: 'This chat is not linked to a thread.' };
+      }
+      await Store.write('link', { chatId, threadId: pendingThreadId });
+      pendingThreadId = null;
+    }
+
+    const key = JSON.stringify([chatId, links[chatId], settings.account, messages]);
+    let changed = false;
+    if (force || key !== lastSaved) {
+      ({ changed } = await Store.write('capture', { chatId, url: location.origin + '/chat/' + chatId, messages }));
+      lastSaved = key;
+    }
+    saveError = null;
     await refreshBanner();
     return { ok: true, changed, count: messages.length };
   }
 
   function scheduleCapture() {
     clearTimeout(captureTimer);
-    captureTimer = setTimeout(() => capture(false).catch(() => {}), 1500);
+    captureTimer = setTimeout(() => capture(false).catch(onSaveFailed), 1500);
+  }
+
+  /** Automatic saves have nobody waiting for an answer, so failures get a banner. */
+  function onSaveFailed(e) {
+    if (!chrome.runtime || !chrome.runtime.id) {
+      // The extension was updated or reloaded: this copy of the script can no longer save.
+      clearInterval(watchTimer);
+      watcher.disconnect();
+      clearTimeout(captureTimer);
+      autoArmed = false;
+      if (lastSaved) {
+        showBanner('ContextSync was updated. Reload this page to keep saving this chat.', [
+          { label: 'Reload', onClick: () => location.reload() },
+        ]);
+      }
+      return;
+    }
+    saveError = String((e && e.message) || e);
+    refreshBanner().catch(() => {});
   }
 
   // ---------- banner ----------
@@ -179,6 +232,12 @@
     const every = typeof settings.autoEvery === 'number' ? settings.autoEvery : 3;
     autoArmed = C.shouldAutoSummarize(thread, chatId, { every, nearLimit });
 
+    if (saveError) {
+      return showBanner(`ContextSync: <b>this chat is not being saved.</b> ${esc(saveError)}`, [
+        { label: 'Try again', onClick: () => { removeBanner(); capture(true).catch(onSaveFailed); } },
+      ]);
+    }
+
     if (limitVisible()) {
       return showBanner(`ContextSync: limit reached. <b>${esc(thread.name)}</b> is saved — on your other account, open a new chat and use “Continue thread”.`, [
         { label: 'OK', onClick: removeBanner },
@@ -188,7 +247,7 @@
     const pending = C.pendingCatchUp(thread, chatId);
     if (pending.length && bannerDismissedFor !== chatId + pending.length) {
       return showBanner(`ContextSync: <b>${esc(thread.name)}</b> has ${pending.length} new message(s) from another chat.`, [
-        { label: 'Add catch-up', onClick: () => injectCatchUp(thread.id, chatId) },
+        { label: 'Add catch-up', onClick: () => injectCatchUp(thread.id, chatId).catch(onSaveFailed) },
         { label: 'Later', onClick: () => { bannerDismissedFor = chatId + pending.length; removeBanner(); } },
       ]);
     }
@@ -270,17 +329,18 @@
     const thread = await Store.getThread(threadId);
     if (!thread) return { ok: false, error: 'Thread not found.' };
     const res = insertIntoComposer(C.buildContextPrompt(thread));
-    if (res.ok && !C.chatIdFromUrl(location.href)) await Store.setSettings({ pendingThreadId: threadId });
+    if (res.ok && !C.chatIdFromUrl(location.href)) pendingThreadId = threadId;
     return res;
   }
 
   async function injectCatchUp(threadId, chatId) {
+    const at = C.nowIso(); // messages saved after this moment are not in the prompt
     const thread = await Store.getThread(threadId);
     const prompt = thread && C.buildCatchUpPrompt(thread, chatId);
     if (!prompt) return { ok: false, error: 'Nothing new to catch up on.' };
     const res = insertIntoComposer(prompt);
     if (res.ok) {
-      await Store.saveThread(C.markSynced(thread, chatId));
+      await Store.write('markSynced', { threadId, chatId, at });
       removeBanner();
     }
     return res;
@@ -288,7 +348,7 @@
 
   async function status() {
     const chatId = C.chatIdFromUrl(location.href);
-    const { links, threads, settings } = await Store.load();
+    const { links, threads } = await Store.load();
     const thread = chatId ? threads[links[chatId]] : null;
     return {
       ok: true,
@@ -301,7 +361,8 @@
       limit: limitVisible(),
       threadId: thread ? thread.id : null,
       pendingCatchUp: thread ? C.pendingCatchUp(thread, chatId).length : 0,
-      pendingThreadId: settings.pendingThreadId || null,
+      pendingThreadId,
+      saveError,
       nearLimit: nearLimitVisible(),
       autoArmed,
       sinceSummary: thread ? C.userMessagesSinceSummary(thread) : 0,
@@ -316,12 +377,13 @@
         case 'link': {
           const chatId = C.chatIdFromUrl(location.href);
           if (!chatId) return { ok: false, error: 'Open a chat first.' };
-          await Store.link(chatId, msg.threadId);
+          await Store.write('link', { chatId, threadId: msg.threadId });
           return capture(true);
         }
         case 'unlink': {
           const chatId = C.chatIdFromUrl(location.href);
-          if (chatId) await Store.unlink(chatId);
+          if (chatId) await Store.write('unlink', { chatId });
+          pendingThreadId = null;
           removeBanner();
           return { ok: true };
         }
@@ -343,13 +405,14 @@
 
   // ---------- watching ----------
 
-  new MutationObserver((mutations) => {
+  const watcher = new MutationObserver((mutations) => {
     const ours = mutations.every((m) => {
       const n = m.target.nodeType === 1 ? m.target : m.target.parentElement;
       return n && (n.id === BANNER_ID || n.closest('#' + BANNER_ID) || [...m.addedNodes, ...m.removedNodes].some((x) => x.id === BANNER_ID));
     });
     if (!ours && !isStreaming()) scheduleCapture();
-  }).observe(document.body, {
+  });
+  watcher.observe(document.body, {
     childList: true,
     subtree: true,
     characterData: true,
@@ -358,14 +421,8 @@
   });
 
   // claude.ai is a single-page app: notice URL changes.
-  setInterval(() => {
-    const id = C.chatIdFromUrl(location.href);
-    if (id !== currentChatId) {
-      currentChatId = id;
-      bannerDismissedFor = null;
-      scheduleCapture();
-      refreshBanner().catch(() => {});
-    }
+  watchTimer = setInterval(() => {
+    if (noteChat()) scheduleCapture();
   }, 1000);
 
   // Another tab (other account's chat) may have updated the thread.

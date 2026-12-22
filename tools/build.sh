@@ -12,7 +12,7 @@ OUT="dist/contextsync-$VERSION.zip"
 python3 - <<'EOF'
 import json, os, sys
 m = json.load(open('manifest.json'))
-files = list(m['icons'].values()) + [m['action']['default_popup']] + list(m['action']['default_icon'].values())
+files = [m['background']['service_worker']] + list(m['icons'].values()) + [m['action']['default_popup']] + list(m['action']['default_icon'].values())
 for cs in m['content_scripts']:
     files += cs.get('js', []) + cs.get('css', [])
 missing = [f for f in files if not os.path.isfile(f)]

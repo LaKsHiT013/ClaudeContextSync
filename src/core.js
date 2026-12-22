@@ -114,6 +114,79 @@
     return a && b && a.role === b.role && a.text === b.text;
   }
 
+  /** Is `cur` (on the page) the same message as `old` (saved)? */
+  function matches(old, cur, oldIsLast, curIsLast) {
+    if (old.role !== cur.role) return false;
+    if (old.text === cur.text) return true;
+    if (old.role !== 'assistant') return false;
+    // A reply that was still being written when we saved it.
+    if (oldIsLast && cur.text.startsWith(old.text.slice(0, 200))) return true;
+    // A reply that is only partly rendered on the page right now.
+    return curIsLast && old.text.startsWith(cur.text);
+  }
+
+  /** Pairs [savedIndex, pageIndex] of matching messages (longest common subsequence). */
+  function align(prev, cur) {
+    const same = (i, j) => matches(prev[i], cur[j], i === prev.length - 1, j === cur.length - 1);
+    const pairs = [];
+    let start = 0; // the common start is by far the usual case: no table needed for it
+    while (start < prev.length && start < cur.length && same(start, start)) pairs.push([start, start++]);
+
+    const n = prev.length - start;
+    const m = cur.length - start;
+    if (!n || !m) return pairs;
+    const best = Array.from({ length: n + 1 }, () => new Uint32Array(m + 1));
+    for (let i = n - 1; i >= 0; i--) {
+      for (let j = m - 1; j >= 0; j--) {
+        best[i][j] = same(start + i, start + j) ? best[i + 1][j + 1] + 1 : Math.max(best[i + 1][j], best[i][j + 1]);
+      }
+    }
+    for (let i = 0, j = 0; i < n && j < m; ) {
+      if (same(start + i, start + j)) pairs.push([start + i++, start + j++]);
+      else if (best[i + 1][j] >= best[i][j + 1]) i++;
+      else j++;
+    }
+    return pairs;
+  }
+
+  /**
+   * Combine the saved messages of one chat with what is on the page now.
+   * The page may show only part of the chat, so a message that is merely absent is kept.
+   * Saved messages are replaced only where the page shows something else in their place
+   * (an edited message or a retried reply).
+   */
+  function mergeMessages(prev, cur, when) {
+    const stamp = (msgs, seenAt) => msgs.map((m) => ({ role: m.role, text: m.text, seenAt: seenAt || m.seenAt || when }));
+    const pairs = align(prev, cur);
+    if (!pairs.length) return prev.concat(stamp(cur)); // nothing in common: keep both
+
+    const out = [];
+    let i = 0;
+    let j = 0;
+    pairs.forEach(([pi, cj], n) => {
+      const saved = prev.slice(i, pi);
+      const page = cur.slice(j, cj);
+      // Messages found before a known one are older than it, so they must not look new.
+      const seenAt = prev[pi].seenAt;
+      if (n === 0) out.push(...saved.slice(0, Math.max(0, saved.length - page.length)), ...stamp(page, seenAt));
+      else out.push(...(page.length < saved.length ? saved : stamp(page, seenAt)));
+      const keepSaved = prev[pi].text.startsWith(cur[cj].text);
+      out.push({ role: prev[pi].role, text: keepSaved ? prev[pi].text : cur[cj].text, seenAt });
+      i = pi + 1;
+      j = cj + 1;
+    });
+
+    let saved = prev.slice(i);
+    const page = cur.slice(j);
+    if (page.some((m) => m.role === 'user')) {
+      saved = []; // the conversation went a different way from here
+    } else {
+      // Only replies differ: swap those, keep whatever follows them.
+      for (let k = 0; k < page.length && saved.length && saved[0].role === 'assistant'; k++) saved = saved.slice(1);
+    }
+    return out.concat(stamp(page, saved.length ? saved[0].seenAt : null), saved);
+  }
+
   /**
    * Merge a fresh DOM capture of one chat into the thread.
    * Returns { thread, changed }. Never mutates the input thread.
@@ -124,14 +197,7 @@
     const prev = t.segments[capture.chatId];
     const prevMsgs = prev ? prev.messages : [];
 
-    const messages = capture.messages.map((m, i) => {
-      const old = prevMsgs[i];
-      // Keep the original seenAt when the message is unchanged, or when it is the
-      // last one and was still streaming at the previous capture (text grew).
-      const keep =
-        old && old.role === m.role && (old.text === m.text || (i === prevMsgs.length - 1 && m.text.startsWith(old.text.slice(0, 200))));
-      return { role: m.role, text: m.text, seenAt: keep ? old.seenAt : when };
-    });
+    const messages = mergeMessages(prevMsgs, capture.messages, when);
 
     const changed =
       !prev ||
@@ -156,7 +222,11 @@
       if (messages[i].role !== 'assistant') continue;
       const h = extractHandoff(messages[i].text);
       if (h) {
-        if (h !== t.summary) {
+        // Reopening an older chat must not bring its outdated summary back.
+        const src = t.summarySource;
+        const at = messages[i].seenAt;
+        const newer = !t.summaryAt || at > t.summaryAt || (at === t.summaryAt && src && src.chatId === capture.chatId);
+        if (h !== t.summary && newer) {
           t.summary = h;
           t.summaryAt = messages[i].seenAt;
           t.summarySource = { chatId: capture.chatId, index: i };
@@ -307,7 +377,7 @@
     return out.join('\n');
   }
 
-  /** Merge an imported backup into the current store (newer segment wins). */
+  /** Merge an imported backup into the current store (messages are combined, the newer copy wins conflicts). */
   function mergeStores(current, incoming) {
     const threads = { ...current.threads };
     for (const [id, inc] of Object.entries(incoming.threads || {})) {
@@ -319,7 +389,12 @@
       const merged = JSON.parse(JSON.stringify(cur));
       for (const [cid, seg] of Object.entries(inc.segments || {})) {
         const mine = merged.segments[cid];
-        if (!mine || seg.updatedAt > mine.updatedAt) merged.segments[cid] = seg;
+        if (!mine) {
+          merged.segments[cid] = seg;
+          continue;
+        }
+        const [older, newer] = seg.updatedAt > mine.updatedAt ? [mine, seg] : [seg, mine];
+        merged.segments[cid] = { ...newer, messages: mergeMessages(older.messages, newer.messages, newer.updatedAt) };
       }
       if (inc.summaryAt && (!cur.summaryAt || inc.summaryAt > cur.summaryAt)) {
         merged.summary = inc.summary;
@@ -332,7 +407,74 @@
     return { threads, links: { ...(incoming.links || {}), ...(current.links || {}) } };
   }
 
+  function isBackup(data) {
+    return !!data && !!data.threads && typeof data.threads === 'object' && Object.values(data.threads).every(
+      (t) => t && t.id && t.segments && typeof t.segments === 'object' &&
+        Object.values(t.segments).every((s) => s && s.chatId && Array.isArray(s.messages) &&
+          s.messages.every((m) => m && typeof m.role === 'string' && typeof m.text === 'string')),
+    );
+  }
+
+  /**
+   * Every change to the saved data, as a function of the current data.
+   * The background worker runs these one at a time (see background.js).
+   * Returns { patch, result }: patch is what to write (null when nothing changed).
+   */
+  function applyOp(state, op, args) {
+    const threads = { ...state.threads };
+    const links = { ...state.links };
+    const need = (id) => {
+      if (!threads[id]) throw new Error('That thread no longer exists.');
+      return threads[id];
+    };
+    switch (op) {
+      case 'createThread': {
+        const t = createThread(args.name);
+        threads[t.id] = t;
+        return { patch: { threads }, result: t };
+      }
+      case 'renameThread':
+        threads[args.threadId] = { ...need(args.threadId), name: args.name };
+        return { patch: { threads } };
+      case 'deleteThread':
+        delete threads[args.threadId];
+        for (const [chatId, id] of Object.entries(links)) if (id === args.threadId) delete links[chatId];
+        return { patch: { threads, links } };
+      case 'link':
+        need(args.threadId);
+        links[args.chatId] = args.threadId;
+        return { patch: { links } };
+      case 'unlink':
+        delete links[args.chatId];
+        return { patch: { links } };
+      case 'setSettings':
+        return { patch: { settings: { ...state.settings, ...args.patch } } };
+      case 'capture': {
+        if (!links[args.chatId]) throw new Error('This chat is not linked to a thread.');
+        const { thread, changed } = upsertSegment(need(links[args.chatId]), {
+          chatId: args.chatId,
+          url: args.url,
+          account: state.settings.account || 'unknown account',
+          messages: args.messages,
+        });
+        if (!changed) return { patch: null, result: { changed } };
+        threads[thread.id] = thread;
+        return { patch: { threads }, result: { changed } };
+      }
+      case 'markSynced':
+        threads[args.threadId] = markSynced(need(args.threadId), args.chatId, args.at);
+        return { patch: { threads } };
+      case 'restore':
+        if (!isBackup(args.data)) throw new Error('This is not a valid ContextSync backup.');
+        return { patch: mergeStores(state, args.data) };
+      default:
+        throw new Error('Unknown change: ' + op);
+    }
+  }
+
   const CtxCore = {
+    applyOp,
+    mergeMessages,
     MARK_CONTEXT,
     MARK_CATCHUP,
     MARK_HANDOFF_REQ,

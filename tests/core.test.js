@@ -195,6 +195,80 @@ test('a reply that is only a summary block is dropped from the timeline', functi
   eq(C.timeline(t).map(function (m) { return m.text; }), ['q']);
 });
 
+// ---------- data safety ----------
+
+function cap(t, id, msgs, at) {
+  return C.upsertSegment(t, { chatId: id, account: 'x', messages: msgs }, at).thread;
+}
+function texts(t, id) { return t.segments[id].messages.map(function (m) { return m.text; }); }
+var FULL = [u('q1'), a('a1'), u('q2'), a('a2'), u('q3'), a('a3')];
+var FULL_TEXT = ['q1', 'a1', 'q2', 'a2', 'q3', 'a3'];
+
+test('partial page load (start, end, middle, gaps) never drops saved messages', function () {
+  var t = cap(C.createThread('P'), 'A', FULL, T1);
+  [FULL.slice(0, 2), FULL.slice(0, 3), FULL.slice(4), FULL.slice(2, 4), [FULL[0], FULL[5]], [u('q1'), u('q2'), u('q3')]].forEach(function (part) {
+    eq(texts(cap(t, 'A', part, T2), 'A'), FULL_TEXT);
+  });
+});
+
+test('only the end is loaded, plus new messages: old kept, new appended', function () {
+  var t = cap(C.createThread('P'), 'A', FULL, T1);
+  t = cap(t, 'A', FULL.slice(4).concat([u('q4'), a('a4')]), T2);
+  eq(texts(t, 'A'), FULL_TEXT.concat(['q4', 'a4']));
+  eq(t.segments.A.messages[7].seenAt, T2);
+  eq(t.segments.A.messages[0].seenAt, T1);
+});
+
+test('older messages that load later go in front and do not look new', function () {
+  var t = cap(C.createThread('P'), 'A', FULL.slice(4), T1);
+  t = cap(t, 'A', FULL, T2);
+  eq(texts(t, 'A'), FULL_TEXT);
+  eq(t.segments.A.messages[0].seenAt, T1);
+});
+
+test('half-rendered reply does not shorten the saved one or drop what follows', function () {
+  var t = cap(C.createThread('P'), 'A', [u('q1'), a('a long answer'), u('q2'), a('a2')], T1);
+  eq(texts(cap(t, 'A', [u('q1'), a('a long')], T2), 'A'), ['q1', 'a long answer', 'q2', 'a2']);
+  eq(texts(cap(t, 'A', [u('q1'), a('loading…')], T2), 'A').slice(2), ['q2', 'a2']);
+});
+
+test('editing a message or retrying a reply replaces the old version', function () {
+  var t = cap(C.createThread('P'), 'A', FULL, T1);
+  eq(texts(cap(t, 'A', FULL.slice(0, 2).concat([u('q2 edited'), a('new a2')]), T2), 'A'), ['q1', 'a1', 'q2 edited', 'new a2']);
+  eq(texts(cap(t, 'A', FULL.slice(0, 5).concat([a('retry a3')]), T2), 'A'), ['q1', 'a1', 'q2', 'a2', 'q3', 'retry a3']);
+});
+
+test('repeated identical messages are all kept, in order', function () {
+  var rep = [u('continue'), a('A'), u('continue'), a('B')];
+  var t = cap(C.createThread('P'), 'A', rep, T1);
+  eq(texts(cap(t, 'A', rep.slice(2).concat([u('continue')]), T2), 'A'), ['continue', 'A', 'continue', 'B', 'continue']);
+  t = cap(C.createThread('P'), 'A', [u('hi'), a('yo')], T1);
+  t = cap(t, 'A', [u('hi'), a('yo'), u('hi'), a('yo')], T2);
+  eq(t.segments.A.messages.map(function (m) { return m.seenAt; }), [T1, T1, T2, T2]);
+});
+
+test('reopening an old chat does not replace a newer summary', function () {
+  function h(s) { return a(C.HANDOFF_START + '\n' + s + '\n' + C.HANDOFF_END); }
+  var t = cap(C.createThread('P'), 'A', [u('q'), h('OLD')], T1);
+  t = cap(t, 'B', [u('q'), h('NEW')], T2);
+  t = cap(t, 'A', [u('q'), h('OLD'), u('another')], T3);
+  eq(t.summary, 'NEW');
+  t = cap(t, 'A', [u('q'), h('OLD'), u('another'), h('NEWEST')], T4);
+  eq(t.summary, 'NEWEST');
+});
+
+test('restoring a backup keeps messages that only exist in the older copy', function () {
+  var base = cap(C.createThread('P'), 'A', FULL, T1);
+  var other = JSON.parse(JSON.stringify(base));
+  other.segments.A.messages = other.segments.A.messages.slice(4).concat([{ role: 'user', text: 'q4', seenAt: T2 }]);
+  other.segments.A.updatedAt = T2;
+  var x = { threads: {}, links: {} }, y = { threads: {}, links: {} };
+  x.threads[base.id] = base;
+  y.threads[base.id] = other;
+  eq(texts(C.mergeStores(x, y).threads[base.id], 'A'), FULL_TEXT.concat(['q4']));
+  eq(texts(C.mergeStores(y, x).threads[base.id], 'A'), FULL_TEXT.concat(['q4']));
+});
+
 log('\n' + passed + ' passed, ' + failed + ' failed');
 if (failed && typeof process !== 'undefined') process.exit(1);
 if (failed && typeof process === 'undefined') throw new Error(failed + ' test(s) failed');

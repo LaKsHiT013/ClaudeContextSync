@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<!-- Runs the real page script, worker and storage code against a fake claude.ai page and
+     fake chrome.* APIs. Run with: bash tools/test_page.sh -->
+<html><head><meta charset="utf-8"><script>
+  location.hash = '#/chat/A';
+  const clone = (x) => JSON.parse(JSON.stringify(x));
+  const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+  let db = {}, failWrites = null, workerListener, pageListener;
+  const changeListeners = [];
+  window.chrome = {
+    runtime: {
+      id: 'test',
+      onMessage: { addListener(fn) { if (!workerListener) workerListener = fn; else pageListener = fn; } },
+      sendMessage: (msg) => {
+        if (!chrome.runtime.id) return Promise.reject(new Error('Extension context invalidated.'));
+        return new Promise((r) => workerListener(clone(msg), {}, r));
+      },
+    },
+    storage: {
+      local: { // slow on purpose, so overlapping saves really overlap
+        get: async () => { await pause(20); return clone(db); },
+        set: async (patch) => {
+          await pause(20);
+          if (failWrites) throw new Error(failWrites);
+          Object.assign(db, clone(patch));
+          changeListeners.forEach((fn) => fn(patch));
+        },
+      },
+      onChanged: { addListener: (fn) => changeListeners.push(fn) },
+    },
+  };
+  window.importScripts = () => {};
+</script></head>
+<body><main id="chat"></main><form><div class="ProseMirror" contenteditable="true"></div></form><pre id="out"></pre>
+<script src="../src/selectors.js"></script>
+<script src="../src/core.js"></script>
+<script src="../src/store.js"></script>
+<script src="../src/background.js"></script>
+<script>
+  const chat = document.getElementById('chat');
+  function show(list) {
+    chat.replaceChildren(...list.map(([role, text]) => {
+      const d = document.createElement('div');
+      if (role === 'u') d.dataset.testid = 'user-message'; else d.className = 'font-claude-response';
+      d.textContent = text;
+      return d;
+    }));
+  }
+  const ask = (msg) => new Promise((r) => pageListener(msg, {}, r));
+  const saved = (threadId, chatId) => ((db.threads[threadId].segments[chatId] || {}).messages || []).map((m) => m.text).join();
+  const banner = () => (document.getElementById('ctxsync-banner') || {}).innerText || '';
+  const settle = () => pause(4000); // URL check (1s) + save delay (1.5s) + writes
+  const lines = [];
+  function check(name, ok, detail) { lines.push((ok ? 'ok   ' : 'FAIL ') + name + (ok ? '' : ': ' + detail)); }
+  const Q = [['u', 'q1'], ['a', 'a1'], ['u', 'q2'], ['a', 'a2']];
+</script>
+<script src="../src/content.js"></script>
+<script>
+(async () => {
+  const W = CtxStore.write;
+  const t = await W('createThread', { name: 'One' });
+  const other = await W('createThread', { name: 'Two' });
+
+  show(Q);
+  await ask({ type: 'link', threadId: t.id });
+  check('linking saves the chat', saved(t.id, 'A') === 'q1,a1,q2,a2', saved(t.id, 'A'));
+
+  show(Q.slice(0, 2)); await settle();
+  check('partly loaded page keeps the saved messages', saved(t.id, 'A') === 'q1,a1,q2,a2', saved(t.id, 'A'));
+  show(Q.concat([['u', 'q3'], ['a', 'a3']])); await settle();
+  check('new messages are saved automatically', saved(t.id, 'A') === 'q1,a1,q2,a2,q3,a3', saved(t.id, 'A'));
+
+  // Many tabs and the popup changing things at the same moment.
+  const ids = [...Array(8).keys()].map((n) => 'tab' + n);
+  await Promise.all([
+    ...ids.map(async (chatId) => {
+      await W('link', { chatId, threadId: t.id });
+      await W('capture', { chatId, url: '', messages: [{ role: 'user', text: 'from ' + chatId }] });
+    }),
+    W('renameThread', { threadId: other.id, name: 'Renamed' }),
+    W('setSettings', { patch: { account: 'Work' } }),
+    W('setSettings', { patch: { autoEvery: 5 } }),
+  ]);
+  check('simultaneous saves all survive',
+    ids.every((id) => saved(t.id, id) === 'from ' + id && db.links[id] === t.id) && saved(t.id, 'A').endsWith('a3') &&
+    db.threads[other.id].name === 'Renamed' && db.settings.account === 'Work' && db.settings.autoEvery === 5, JSON.stringify(db.links));
+
+  // Switching to a linked chat while the old chat is still on screen.
+  await W('link', { chatId: 'B', threadId: other.id });
+  location.hash = '#/chat/B'; await settle();
+  check('previous chat is not saved under the new one', !saved(other.id, 'B'), saved(other.id, 'B'));
+  show([['u', 'b1'], ['a', 'b2']]); await settle();
+  check('new chat is saved once it is shown', saved(other.id, 'B') === 'b1,b2', saved(other.id, 'B'));
+
+  // Continue thread, but then open an unrelated existing chat.
+  location.hash = '#/new'; show([]); await settle();
+  await ask({ type: 'injectContext', threadId: other.id });
+  location.hash = '#/chat/X'; show(Q); await settle();
+  check('unrelated chat is not linked after Continue thread', !db.links.X, db.links.X);
+  location.hash = '#/new'; show([]); await settle();
+  await ask({ type: 'injectContext', threadId: other.id });
+  location.hash = '#/chat/N'; show([['u', '[ctxsync:context] ...'], ['a', 'recap']]); await settle();
+  check('new chat is linked after Continue thread', db.links.N === other.id && saved(other.id, 'N').endsWith('recap'), db.links.N);
+
+  // Failing saves are visible, and recover.
+  failWrites = 'Resource::kQuotaBytes quota exceeded';
+  show([['u', '[ctxsync:context] ...'], ['a', 'recap'], ['u', 'n2'], ['a', 'n3']]); await settle();
+  check('a failed save shows a banner', /not being saved/.test(banner()) && /no room/.test(banner()), banner());
+  const popup = await ask({ type: 'status' });
+  check('popup is told about it too', /no room/.test(popup.saveError || ''), popup.saveError);
+  failWrites = null;
+  document.querySelector('#ctxsync-banner button').click(); await settle();
+  check('Try again saves and clears the banner', saved(other.id, 'N').endsWith('n3') && !/not being saved/.test(banner()), banner());
+
+  chrome.runtime.id = undefined;
+  show([['u', 'x']]); await settle();
+  check('after an extension update the tab asks for a reload', /Reload this page/.test(banner()), banner());
+
+  lines.push(lines.some((l) => l.startsWith('FAIL')) ? 'PAGE TESTS FAILED' : 'PAGE TESTS PASSED');
+  document.getElementById('out').textContent = lines.join('\n');
+})().catch((e) => { document.getElementById('out').textContent = lines.join('\n') + '\nPAGE TESTS FAILED: ' + e.stack; });
+</script></body></html>
